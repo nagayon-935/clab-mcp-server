@@ -160,6 +160,20 @@ def failure(
     )
 
 
+def summarize_node_results(
+    results: dict[str, dict[str, Any]],
+) -> tuple[int, int, int, list[dict[str, Any]]]:
+    """ノード別結果を (成功数, 失敗数, スキップ数, エラー一覧) に集計する。"""
+    statuses = [result["status"] for result in results.values()]
+    errors = [r["error"] for r in results.values() if r["status"] == "error"]
+    return (
+        statuses.count("success"),
+        statuses.count("error"),
+        statuses.count("skipped"),
+        errors,
+    )
+
+
 class OutputStore:
     """Bounded temporary output storage, private to one MCP process."""
 

@@ -9,7 +9,8 @@ Nornir + Netmiko によるマルチベンダー並列オペレーションを 1 
 
 固定インベントリファイルを持たず、ツール呼び出しのたびに `clab inspect`
 で最新ノード状態を取得し、メモリ上で Nornir インベントリを組み立てて
-並列実行する（stateless 設計）。実体は単一ファイル [server.py](server.py)。
+並列実行する（stateless 設計）。MCP ツールは
+[server.py](server.py) で定義し、実処理はリポジトリ直下の層別モジュールに置く。
 
 ## 前提条件
 
@@ -117,7 +118,7 @@ stdio 起動なので、クライアント側の設定に `command`/`args` を�
 | `CLAB_PASS_<KIND>` | `KIND_DEFAULTS` 参照 | kind 別パスワードの上書き |
 
 `<KIND>` は clab の kind 名を大文字化したもの（例: `arista_ceos` →
-`ARISTA_CEOS`）。既定の認証情報は `server.py` の `KIND_DEFAULTS` を参照。
+`ARISTA_CEOS`）。既定の認証情報は `settings.py` の `KIND_DEFAULTS` を参照。
 
 ## 提供ツール
 
@@ -312,7 +313,7 @@ uv run mypy server.py
 uv run pytest -v
 ```
 
-テストは `tests/` にあり、`server.py` の純粋ロジック部分（コマンド
+テストは `tests/` にあり、サーバーの純粋ロジック部分（コマンド
 エイリアス解決、kind→platform マッピング、インベントリ構築、トポロジ
 YAML ヘルパー、テストエンジンのアサーション判定）を、稼働中の
 Containerlab 環境無しでカバーしている。
@@ -353,7 +354,7 @@ docker pull ghcr.io/<owner>/<repo>:<version>
   ssh_config を指定する。`run_node_command` で対象ノードを1つに絞ると
   実際の接続方式・宛先・エラーが確認できる。
 - **`use_textfsm` の解析結果が生テキストになる**: 対応する
-  ntc-templates が無いコマンド。`server.py` 内で自動的に生テキストへ
+  ntc-templates が無いコマンド。サーバー内で自動的に生テキストへ
   フォールバックする仕様のため異常ではない。
 - **`CLAB_HOST` への ssh がハングする / いきなり失敗する**: MCP
   サーバーは非対話で動作するため、全ての ssh 呼び出しは

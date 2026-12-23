@@ -5,18 +5,23 @@ from unittest.mock import Mock
 
 import pytest
 
+import clab_client
+import lab_tests
+import nornir_runtime
 import server
+import settings
+import topology
 import tool_results
 
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(server, "CLAB_HOST", None)
-    monkeypatch.setattr(server, "CLAB_API_URL", None)
-    monkeypatch.setattr(server, "CLAB_SUDO", False)
+    monkeypatch.setattr(settings, "CLAB_HOST", None)
+    monkeypatch.setattr(settings, "CLAB_API_URL", None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", False)
     monkeypatch.setattr(
-        server,
+        clab_client,
         "_inspect_node_labels",
         Mock(side_effect=RuntimeError("label lookup unavailable")),
     )
@@ -54,7 +59,7 @@ def test_list_labs_groups_inspect_results_and_preserves_host_paths(monkeypatch, 
         }
     )
     run = Mock(return_value=SimpleNamespace(stdout=json.dumps(raw)))
-    monkeypatch.setattr(server, "_run_clab", run)
+    monkeypatch.setattr(clab_client, "_run_clab", run)
     result = server.list_labs()
     run.assert_called_once_with(["inspect", "--all", "--format", "json"], timeout=120)
     lab = result["data"]["labs"][0]
@@ -69,7 +74,7 @@ def test_list_labs_groups_inspect_results_and_preserves_host_paths(monkeypatch, 
 @pytest.mark.parametrize("raw", [[], {}, {"lab": []}, {"containers": []}])
 def test_list_labs_no_deployed_labs_is_success(monkeypatch, raw):
     monkeypatch.setattr(
-        server, "_run_clab", lambda *a, **kw: SimpleNamespace(stdout=json.dumps(raw))
+        clab_client, "_run_clab", lambda *a, **kw: SimpleNamespace(stdout=json.dumps(raw))
     )
     result = server.list_labs()
     assert result["status"] == "success"
@@ -78,7 +83,7 @@ def test_list_labs_no_deployed_labs_is_success(monkeypatch, raw):
 
 def test_list_labs_does_not_guess_ambiguous_lab_name(monkeypatch):
     monkeypatch.setattr(
-        server, "_inspect_containers", lambda: [{"name": "clab-lab-with-dashes-r1"}]
+        clab_client, "_inspect_containers", lambda: [{"name": "clab-lab-with-dashes-r1"}]
     )
     result = server.list_labs()
     assert result["status"] == "error"
@@ -88,7 +93,7 @@ def test_list_labs_does_not_guess_ambiguous_lab_name(monkeypatch):
 def test_list_labs_uses_api_backend(monkeypatch):
     import httpx
 
-    monkeypatch.setattr(server, "CLAB_API_URL", "http://api-host:8080")
+    monkeypatch.setattr(settings, "CLAB_API_URL", "http://api-host:8080")
     get = Mock(
         return_value=SimpleNamespace(
             raise_for_status=lambda: None,
@@ -112,13 +117,13 @@ def test_list_topologies_keeps_duplicate_names_and_reports_bad_files(tmp_path):
     assert result["counts"]["succeeded"] == 2
     assert result["counts"]["failed"] == 1
     assert all(t["location"] == "mcp_server" for t in result["data"]["topologies"])
-    with pytest.raises(server.ToolInputError, match="複数"):
-        server._find_topo_for_lab("x")
+    with pytest.raises(tool_results.ToolInputError, match="複数"):
+        topology._find_topo_for_lab("x")
 
 
 def test_node_names_use_exact_match_and_deduplicate():
     nodes = [node("r1"), node("r10"), node("r2")]
-    assert server._select_nodes(nodes, node_names=["r1", "r1"]) == [nodes[0]]
+    assert topology._select_nodes(nodes, node_names=["r1", "r1"]) == [nodes[0]]
 
 
 @pytest.mark.parametrize(
@@ -132,9 +137,9 @@ def test_node_names_use_exact_match_and_deduplicate():
     ],
 )
 def test_invalid_selection_never_executes_commands(monkeypatch, kwargs, code):
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1")])
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1")])
     execute = Mock()
-    monkeypatch.setattr(server, "_run_nornir", execute)
+    monkeypatch.setattr(nornir_runtime, "_run_nornir", execute)
     result = server.run_parallel_command("x", "interfaces", **kwargs)
     assert result["errors"][0]["code"] == code
     execute.assert_not_called()
@@ -151,8 +156,8 @@ topology:
     r1: {kind: linux, group: leaves, labels: {site: osaka}}
     r10: {kind: linux}
 """)
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1"), node("r10")])
-    selected, warnings = server._command_nodes(
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1"), node("r10")])
+    selected, warnings = topology._command_nodes(
         "x", ["r1"], None, {"role": "leaf", "site": "osaka"}
     )
     assert [n["name"] for n in selected] == ["r1"]
@@ -165,9 +170,9 @@ def test_inspect_labels_take_precedence_over_local_yaml(tmp_path, monkeypatch):
         "name: x\ntopology: {nodes: {r1: {labels: {role: leaf}}}}"
     )
     monkeypatch.setattr(
-        server, "_inspect_nodes", lambda lab: [node("r1", labels={"role": "spine"})]
+        clab_client, "_inspect_nodes", lambda lab: [node("r1", labels={"role": "spine"})]
     )
-    selected, warnings = server._command_nodes("x", None, None, {"role": "spine"})
+    selected, warnings = topology._command_nodes("x", None, None, {"role": "spine"})
     assert selected[0]["labels"] == {"role": "spine"}
     assert not warnings
 
@@ -176,10 +181,10 @@ def test_live_labels_take_precedence_over_local_yaml(tmp_path, monkeypatch):
     (tmp_path / "x.clab.yml").write_text(
         "name: x\ntopology: {nodes: {r1: {labels: {role: leaf}}}}"
     )
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1")])
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1")])
     lookup = Mock(return_value={"clab-x-r1": {"role": "spine"}})
-    monkeypatch.setattr(server, "_inspect_node_labels", lookup)
-    selected, warnings = server._command_nodes("x", None, None, {"role": "spine"})
+    monkeypatch.setattr(clab_client, "_inspect_node_labels", lookup)
+    selected, warnings = topology._command_nodes("x", None, None, {"role": "spine"})
     assert selected[0]["labels"] == {"role": "spine"}
     assert not warnings
     lookup.assert_called_once()
@@ -187,7 +192,7 @@ def test_live_labels_take_precedence_over_local_yaml(tmp_path, monkeypatch):
 
 def test_command_counts_include_failed_and_ineligible_nodes(monkeypatch):
     monkeypatch.setattr(
-        server,
+        clab_client,
         "_inspect_nodes",
         lambda lab: [node("r1"), node("r2"), node("r3", "arista_ceos")],
     )
@@ -197,7 +202,7 @@ def test_command_counts_include_failed_and_ineligible_nodes(monkeypatch):
             raise RuntimeError("Connection refused")
         return "healthy"
 
-    monkeypatch.setattr(server, "_run_docker_exec", execute)
+    monkeypatch.setattr(clab_client, "_run_docker_exec", execute)
     result = server.run_parallel_command("x", "uptime")
     assert result["status"] == "partial"
     assert result["counts"] == {"total": 3, "succeeded": 1, "failed": 1, "skipped": 1}
@@ -208,9 +213,9 @@ def test_command_counts_include_failed_and_ineligible_nodes(monkeypatch):
 
 
 def test_output_paging_does_not_rerun_command(monkeypatch):
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1")])
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1")])
     execute = Mock(return_value="あいうえおかきくけこ")
-    monkeypatch.setattr(server, "_run_docker_exec", execute)
+    monkeypatch.setattr(clab_client, "_run_docker_exec", execute)
     result = server.run_node_command("x", "r1", "uptime", max_output_chars=4)
     entry = result["data"]["results"]["r1"]
     assert entry["output"] == "あいうえ"
@@ -228,9 +233,9 @@ def test_output_paging_does_not_rerun_command(monkeypatch):
 
 
 def test_diagnosis_separates_host_ssh_failure_from_dependent_checks(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", "remote")
+    monkeypatch.setattr(settings, "CLAB_HOST", "remote")
     run = Mock(side_effect=RuntimeError("Permission denied (publickey)."))
-    monkeypatch.setattr(server, "_run_argv", run)
+    monkeypatch.setattr(clab_client, "_run_argv", run)
     result = server.diagnose_environment("x", check_node_connections=True)
     assert run.call_count == 1
     checks = {c["name"]: c for c in result["data"]["checks"]}
@@ -245,11 +250,11 @@ def test_diagnosis_separates_host_ssh_failure_from_dependent_checks(monkeypatch)
 
 def test_diagnosis_checks_clab_and_docker_independently(monkeypatch):
     monkeypatch.setattr(
-        server, "_run_clab", Mock(side_effect=RuntimeError("clab not found"))
+        clab_client, "_run_clab", Mock(side_effect=RuntimeError("clab not found"))
     )
     run = Mock(return_value=SimpleNamespace(returncode=0, stdout="26.0", stderr=""))
-    monkeypatch.setattr(server, "_run_argv", run)
-    monkeypatch.setattr(server, "_inspect_containers", lambda: [])
+    monkeypatch.setattr(clab_client, "_run_argv", run)
+    monkeypatch.setattr(clab_client, "_inspect_containers", lambda: [])
     result = server.diagnose_environment()
     checks = {c["name"]: c for c in result["data"]["checks"]}
     assert checks["clab_version"]["status"] == "error"
@@ -259,17 +264,17 @@ def test_diagnosis_checks_clab_and_docker_independently(monkeypatch):
 
 def test_node_diagnosis_requires_explicit_opt_in(monkeypatch):
     monkeypatch.setattr(
-        server, "_run_clab", lambda *a, **kw: SimpleNamespace(stdout="version")
+        clab_client, "_run_clab", lambda *a, **kw: SimpleNamespace(stdout="version")
     )
     monkeypatch.setattr(
-        server,
+        clab_client,
         "_run_argv",
         lambda *a, **kw: SimpleNamespace(returncode=0, stdout="ok", stderr=""),
     )
-    monkeypatch.setattr(server, "_inspect_containers", lambda: [])
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1")])
+    monkeypatch.setattr(clab_client, "_inspect_containers", lambda: [])
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1")])
     connect = Mock(return_value="")
-    monkeypatch.setattr(server, "_run_docker_exec", connect)
+    monkeypatch.setattr(clab_client, "_run_docker_exec", connect)
     server.diagnose_environment("x")
     connect.assert_not_called()
     result = server.diagnose_environment("x", check_node_connections=True)
@@ -278,10 +283,10 @@ def test_node_diagnosis_requires_explicit_opt_in(monkeypatch):
 
 
 def test_test_engine_accepts_exact_node_list(monkeypatch):
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1"), node("r10")])
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1"), node("r10")])
     execute = Mock(return_value="ok")
-    monkeypatch.setattr(server, "_run_docker_exec", execute)
-    outcomes = server._run_test_case(
+    monkeypatch.setattr(clab_client, "_run_docker_exec", execute)
+    outcomes = lab_tests._run_test_case(
         "x", {"nodes": ["r1"], "command": "uptime", "assert": {"contains": "ok"}}
     )
     assert [o["node"] for o in outcomes] == ["r1"]
@@ -303,7 +308,7 @@ def test_output_store_rejects_expired_and_evicted_handles(monkeypatch):
 
 
 def test_mcp_exposes_structured_results_and_node_names(monkeypatch):
-    monkeypatch.setattr(server, "_inspect_containers", lambda: [])
+    monkeypatch.setattr(clab_client, "_inspect_containers", lambda: [])
     tools = asyncio.run(server.mcp.list_tools())
     command = next(t for t in tools if t.name == "run_parallel_command")
     assert "node_names" in command.inputSchema["properties"]
@@ -341,7 +346,7 @@ def test_lifecycle_tools_keep_flags_and_return_common_envelope(
     topo = tmp_path / "x.clab.yml"
     topo.write_text("name: x")
     run = Mock(return_value=SimpleNamespace(stdout="done"))
-    monkeypatch.setattr(server, "_run_clab", run)
+    monkeypatch.setattr(clab_client, "_run_clab", run)
     result = getattr(server, name)(str(topo), **args)
     assert flag in run.call_args.args[0]
     assert result["status"] == "success"
@@ -362,9 +367,9 @@ def test_lifecycle_tools_keep_flags_and_return_common_envelope(
 
 
 def test_restart_empty_selection_cannot_restart_all_nodes(monkeypatch):
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1")])
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1")])
     run = Mock()
-    monkeypatch.setattr(server, "_run_clab", run)
+    monkeypatch.setattr(clab_client, "_run_clab", run)
     result = server.restart_lab_nodes("x", node_names=[])
     assert result["status"] == "error"
     run.assert_not_called()
@@ -372,9 +377,9 @@ def test_restart_empty_selection_cannot_restart_all_nodes(monkeypatch):
 
 def test_test_engine_reports_missing_management_ip_as_failure(monkeypatch):
     monkeypatch.setattr(
-        server, "_inspect_nodes", lambda lab: [node("r1", "arista_ceos")]
+        clab_client, "_inspect_nodes", lambda lab: [node("r1", "arista_ceos")]
     )
-    result = server._run_test_case(
+    result = lab_tests._run_test_case(
         "x", {"nodes": ["r1"], "command": "interfaces", "assert": {"contains": "up"}}
     )
     assert result[0]["node"] == "r1"
@@ -383,10 +388,10 @@ def test_test_engine_reports_missing_management_ip_as_failure(monkeypatch):
 
 
 def test_test_engine_empty_node_list_cannot_select_every_node(monkeypatch):
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1")])
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1")])
     execute = Mock()
-    monkeypatch.setattr(server, "_run_nornir", execute)
-    result = server._run_test_case("x", {"nodes": [], "command": "uptime"})
+    monkeypatch.setattr(nornir_runtime, "_run_nornir", execute)
+    result = lab_tests._run_test_case("x", {"nodes": [], "command": "uptime"})
     assert result[0]["passed"] is False
     execute.assert_not_called()
 
@@ -415,8 +420,8 @@ def test_output_storage_failure_preserves_successful_execution(monkeypatch):
         "save",
         Mock(side_effect=OSError("read-only temp directory")),
     )
-    monkeypatch.setattr(server, "_inspect_nodes", lambda lab: [node("r1")])
-    monkeypatch.setattr(server, "_run_docker_exec", Mock(return_value="abcdef"))
+    monkeypatch.setattr(clab_client, "_inspect_nodes", lambda lab: [node("r1")])
+    monkeypatch.setattr(clab_client, "_run_docker_exec", Mock(return_value="abcdef"))
     result = server.run_node_command("x", "r1", "uptime", max_output_chars=3)
     assert result["status"] == "success"
     assert result["data"]["results"]["r1"]["output_info"]["unavailable_reason"]

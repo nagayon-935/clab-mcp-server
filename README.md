@@ -10,7 +10,8 @@ Nornir + Netmiko into a single server.
 It keeps no fixed inventory file. On every tool call it queries
 `clab inspect` for the current node state and builds a Nornir inventory
 in memory before running tasks in parallel (a stateless design). The
-entire implementation lives in the single file [server.py](server.py).
+MCP tools are defined in [server.py](server.py), backed by per-layer
+modules in the repository root.
 
 ## Prerequisites
 
@@ -119,7 +120,7 @@ client configuration.
 | `CLAB_PASS_<KIND>` | see `KIND_DEFAULTS` | Overrides the password for a given kind |
 
 `<KIND>` is the clab kind name upper-cased (e.g. `arista_ceos` →
-`ARISTA_CEOS`). See `KIND_DEFAULTS` in `server.py` for the built-in
+`ARISTA_CEOS`). See `KIND_DEFAULTS` in `settings.py` for the built-in
 default credentials.
 
 ## Available Tools
@@ -317,7 +318,7 @@ uv run mypy server.py
 uv run pytest -v
 ```
 
-Tests live in `tests/` and cover the pure-logic parts of `server.py`
+Tests live in `tests/` and cover the pure-logic parts of the server
 (command alias resolution, kind→platform mapping, inventory building,
 topology YAML helpers, and the test-engine assertion logic) without
 requiring a live Containerlab environment.
@@ -357,7 +358,7 @@ docker pull ghcr.io/<owner>/<repo>:<version>
   exactly which connection method, destination, and error apply to one
   specific node.
 - **`use_textfsm` output falls back to raw text**: This happens when no
-  matching ntc-templates template exists for the command. `server.py`
+  matching ntc-templates template exists for the command. The server
   automatically falls back to raw text in that case, so this is
   expected behavior, not an error.
 - **SSH to `CLAB_HOST` hangs or fails outright**: because the MCP server
