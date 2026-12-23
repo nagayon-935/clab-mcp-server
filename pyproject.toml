@@ -1,10 +1,10 @@
 [project]
 name = "clab-mcp-server"
-version = "0.1.0"
+version = "0.2.0"
 description = "Containerlab x Nornir/Netmiko ハイブリッド型 MCP サーバー"
 requires-python = ">=3.10"
 dependencies = [
-    "mcp[cli]>=1.2.0",
+    "mcp[cli]>=1.2.0,<2",
     "nornir>=3.4.0",
     "nornir-netmiko>=1.0.0",
     "netmiko>=4.3.0",

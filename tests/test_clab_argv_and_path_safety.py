@@ -3,13 +3,15 @@ from types import SimpleNamespace
 
 import pytest
 
+import clab_client
 import server
+import settings
 
 
 def test_clab_argv_local_without_clab_host(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", None)
-    monkeypatch.setattr(server, "CLAB_SUDO", False)
-    assert server._clab_argv(["inspect", "--name", "mylab"]) == [
+    monkeypatch.setattr(settings, "CLAB_HOST", None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", False)
+    assert clab_client._clab_argv(["inspect", "--name", "mylab"]) == [
         "clab",
         "inspect",
         "--name",
@@ -18,16 +20,16 @@ def test_clab_argv_local_without_clab_host(monkeypatch):
 
 
 def test_clab_argv_adds_sudo_when_enabled(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", None)
-    monkeypatch.setattr(server, "CLAB_SUDO", True)
-    assert server._clab_argv(["deploy"])[0] == "sudo"
+    monkeypatch.setattr(settings, "CLAB_HOST", None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", True)
+    assert clab_client._clab_argv(["deploy"])[0] == "sudo"
 
 
 def test_clab_argv_wraps_in_ssh_when_host_set(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", "clab-host")
-    monkeypatch.setattr(server, "CLAB_SSH_USER", None)
-    monkeypatch.setattr(server, "CLAB_SUDO", False)
-    argv = server._clab_argv(["inspect", "--name", "mylab"])
+    monkeypatch.setattr(settings, "CLAB_HOST", "clab-host")
+    monkeypatch.setattr(settings, "CLAB_SSH_USER", None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", False)
+    argv = clab_client._clab_argv(["inspect", "--name", "mylab"])
     assert argv[0] == "ssh"
     assert argv[-2:] == ["clab-host", "clab inspect --name mylab"]
     # non-interactive ssh: never blocks on host-key/password prompts
@@ -35,18 +37,18 @@ def test_clab_argv_wraps_in_ssh_when_host_set(monkeypatch):
 
 
 def test_clab_argv_uses_user_at_host_when_ssh_user_set(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", "clab-host")
-    monkeypatch.setattr(server, "CLAB_SSH_USER", "admin")
-    monkeypatch.setattr(server, "CLAB_SUDO", False)
-    argv = server._clab_argv(["inspect"])
+    monkeypatch.setattr(settings, "CLAB_HOST", "clab-host")
+    monkeypatch.setattr(settings, "CLAB_SSH_USER", "admin")
+    monkeypatch.setattr(settings, "CLAB_SUDO", False)
+    argv = clab_client._clab_argv(["inspect"])
     assert argv[-2] == "admin@clab-host"
 
 
 def test_clab_argv_shell_quotes_args_against_injection(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", "clab-host")
-    monkeypatch.setattr(server, "CLAB_SSH_USER", None)
-    monkeypatch.setattr(server, "CLAB_SUDO", False)
-    argv = server._clab_argv(["deploy", "-t", "; rm -rf / #"])
+    monkeypatch.setattr(settings, "CLAB_HOST", "clab-host")
+    monkeypatch.setattr(settings, "CLAB_SSH_USER", None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", False)
+    argv = clab_client._clab_argv(["deploy", "-t", "; rm -rf / #"])
     # Exactly one remote-command argv element passed to ssh (not shell=True
     # locally), so a POSIX shell on the remote end must parse it back to the
     # literal tokens below rather than executing an injected command.
@@ -54,17 +56,17 @@ def test_clab_argv_shell_quotes_args_against_injection(monkeypatch):
 
 
 def test_clab_argv_wraps_remote_command_in_timeout_when_timeout_given(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", "clab-host")
-    monkeypatch.setattr(server, "CLAB_SSH_USER", None)
-    monkeypatch.setattr(server, "CLAB_SUDO", False)
-    argv = server._clab_argv(["inspect"], timeout=42)
+    monkeypatch.setattr(settings, "CLAB_HOST", "clab-host")
+    monkeypatch.setattr(settings, "CLAB_SSH_USER", None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", False)
+    argv = clab_client._clab_argv(["inspect"], timeout=42)
     assert shlex.split(argv[-1]) == ["timeout", "42", "clab", "inspect"]
 
 
 def test_clab_argv_sudo_is_noninteractive(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", None)
-    monkeypatch.setattr(server, "CLAB_SUDO", True)
-    assert server._clab_argv(["deploy"])[:2] == ["sudo", "-n"]
+    monkeypatch.setattr(settings, "CLAB_HOST", None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", True)
+    assert clab_client._clab_argv(["deploy"])[:2] == ["sudo", "-n"]
 
 
 def test_run_argv_never_inherits_stdin(monkeypatch):
@@ -77,31 +79,31 @@ def test_run_argv_never_inherits_stdin(monkeypatch):
         captured_kwargs.update(kwargs)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(server.subprocess, "run", fake_run)
-    server._run_argv(["clab", "inspect"], timeout=10, label="test")
+    monkeypatch.setattr(clab_client.subprocess, "run", fake_run)
+    clab_client._run_argv(["clab", "inspect"], timeout=10, label="test")
 
-    assert captured_kwargs["stdin"] == server.subprocess.DEVNULL
+    assert captured_kwargs["stdin"] == clab_client.subprocess.DEVNULL
 
 
 @pytest.mark.parametrize("remote", [False, True])
 @pytest.mark.parametrize("command", ["clab", "docker"])
 def test_host_command_timeout_policy_is_shared(monkeypatch, remote, command):
-    monkeypatch.setattr(server, "CLAB_HOST", "host" if remote else None)
-    monkeypatch.setattr(server, "CLAB_SUDO", False)
-    monkeypatch.setattr(server, "CLAB_SSH_USER", None)
+    monkeypatch.setattr(settings, "CLAB_HOST", "host" if remote else None)
+    monkeypatch.setattr(settings, "CLAB_SUDO", False)
+    monkeypatch.setattr(settings, "CLAB_SSH_USER", None)
     calls = []
 
     def fake_run(argv, timeout, label):
         calls.append((argv, timeout))
         return SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(server, "_run_argv", fake_run)
+    monkeypatch.setattr(clab_client, "_run_argv", fake_run)
     if command == "clab":
-        server._run_clab(["inspect"], timeout=30)
+        clab_client._run_clab(["inspect"], timeout=30)
     else:
-        server._run_docker_exec("clab-x-r1", "uptime", timeout=30)
+        clab_client._run_docker_exec("clab-x-r1", "uptime", timeout=30)
     argv, timeout = calls[0]
-    assert timeout == 30 + (server.REMOTE_TIMEOUT_MARGIN if remote else 0)
+    assert timeout == 30 + (settings.REMOTE_TIMEOUT_MARGIN if remote else 0)
     if remote:
         assert argv[0] == "ssh"
         assert shlex.split(argv[-1])[:3] == ["timeout", "30", command]
@@ -110,13 +112,13 @@ def test_host_command_timeout_policy_is_shared(monkeypatch, remote, command):
 
 
 def test_clab_host_fs_warning_empty_when_no_clab_host(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", None)
-    assert server._clab_host_fs_warning() == []
+    monkeypatch.setattr(settings, "CLAB_HOST", None)
+    assert clab_client._clab_host_fs_warning() == []
 
 
 def test_clab_host_fs_warning_present_when_clab_host_set(monkeypatch):
-    monkeypatch.setattr(server, "CLAB_HOST", "clab-host")
-    warning = server._clab_host_fs_warning()
+    monkeypatch.setattr(settings, "CLAB_HOST", "clab-host")
+    warning = clab_client._clab_host_fs_warning()
     assert len(warning) == 1
     assert "clab-host" in warning[0]
 
@@ -130,7 +132,7 @@ def test_restore_startup_configs_rejects_snapshot_name_traversal(tmp_path, monke
         topo_path=str(topo_path), snapshot_name="../../../etc", save_dir="save"
     )
 
-    assert "エラー" in result
+    assert result["status"] == "error"
 
 
 def test_restore_startup_configs_rejects_startup_config_outside_base_dir(
@@ -157,7 +159,7 @@ def test_restore_startup_configs_rejects_startup_config_outside_base_dir(
         save_dir=str(labdir / "save"),
     )
 
-    assert "エラー" in result
+    assert result["status"] == "error"
     assert not outside_target.exists()
 
 
@@ -180,5 +182,5 @@ def test_restore_startup_configs_writes_dest_for_valid_relative_path(
         topo_path=str(topo_path), snapshot_name="save-20260101-000000", save_dir="save"
     )
 
-    assert "復元成功: 1" in result
+    assert result["counts"]["succeeded"] == 1
     assert (tmp_path / "configs" / "r1.cfg").read_text() == "hostname r1\n"

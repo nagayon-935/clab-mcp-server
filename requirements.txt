@@ -1,4 +1,4 @@
-mcp[cli]>=1.2.0
+mcp[cli]>=1.2.0,<2
 nornir>=3.4.0
 nornir-netmiko>=1.0.0
 netmiko>=4.3.0
